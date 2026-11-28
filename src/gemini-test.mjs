@@ -5,14 +5,13 @@ const ai = new GoogleGenAI({
 });
 
 const eventText = `
-CS 193 study group on December 3, 2026,
-from 4 PM to 5 PM in Lawson room 101.
+CS 193 study group on December 3, 2026 at 4 PM.
 `;
 
 async function testGemini() {
     try {
         const response = await ai.interactions.create({
-            model: "gemini-4-hydrogen",
+            model: "gemini-3.8-flash",
             input: `
                 Extract the event details from the text below.
                 Use YYYY-MM-DD for the date and HH:MM in 24-hour
