@@ -9,6 +9,8 @@
 
 <body>
     <h1>Event to Calendar</h1>
+    <a href="/auth/google">Connect Google Calendar</a>
+    <p id="calendar-status" aria-live="polite">Checking calendar connection...</p>
 
     <label for="event-text">Paste your event description below</label>
     <br>
@@ -18,7 +20,7 @@
 
     <p id="message"></p>
 
-    <section id="event-details">
+    <section id="event-details" hidden>
         <h2>Review event details</h2>
 
         <label for="event-title">Title</label>

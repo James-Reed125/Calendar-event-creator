@@ -1,8 +1,39 @@
 const express = require("express");
 const path = require("path");
 const { GoogleGenAI } = require("@google/genai");
+const session = require("express-session");
+const crypto = require("node:crypto");
+const { google } = require("googleapis");
 
 const app = express();
+const calendarScope = "https://www.googleapis.com/auth/calendar.events.owned";
+
+if (!process.env.SESSION_SECRET ||
+    !process.env.GOOGLE_CLIENT_ID ||
+    !process.env.GOOGLE_CLIENT_SECRET ||
+    !process.env.GOOGLE_REDIRECT_URI) {
+    throw new Error("Missing Google OAuth or session settings in .env");
+}
+
+app.use(session({
+    secret: process.env.SESSION_SECRET,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: false, // Local development uses HTTP.
+        maxAge: 24 * 60 * 60 * 1000
+    }
+}));
+
+function createGoogleClient() {
+    return new google.auth.OAuth2(
+        process.env.GOOGLE_CLIENT_ID,
+        process.env.GOOGLE_CLIENT_SECRET,
+        process.env.GOOGLE_REDIRECT_URI
+    );
+}
 
 const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY
@@ -10,6 +41,96 @@ const ai = new GoogleGenAI({
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "../public")));
+
+app.get("/auth/google", (req, res) => {
+    const client = createGoogleClient();
+    const state = crypto.randomBytes(32).toString("hex");
+
+    req.session.oauthState = state;
+    req.session.oauthStartedAt = Date.now();
+
+    const url = client.generateAuthUrl({
+        access_type: "offline",
+        scope: [calendarScope],
+        prompt: "consent",
+        state: state
+    });
+
+    req.session.save((error) => {
+        if (error) {
+            return res.status(500).send("Could not start Google connection.");
+        }
+
+        res.redirect(url);
+    });
+});
+
+app.get("/auth/google/callback", async (req, res) => {
+    const expectedState = req.session.oauthState;
+    const startedAt = req.session.oauthStartedAt;
+
+    delete req.session.oauthState;
+    delete req.session.oauthStartedAt;
+
+    if (typeof req.query.state !== "string" ||
+        !expectedState ||
+        req.query.state !== expectedState ||
+        !startedAt ||
+        Date.now() - startedAt > 10 * 60 * 1000) {
+        return res.status(400).send(
+            "Connection attempt expired or was invalid. Return to localhost:3000 and try again."
+        );
+    }
+
+    if (req.query.error) {
+        return res.redirect("/?calendar=cancelled");
+    }
+
+    if (typeof req.query.code !== "string") {
+        return res.status(400).send("Google did not provide an authorization code.");
+    }
+
+    try {
+        const client = createGoogleClient();
+        const { tokens } = await client.getToken(req.query.code);
+
+        const tokenInfo = await client.getTokenInfo(tokens.access_token);
+
+        if (!tokenInfo.scopes.includes(calendarScope)) {
+            return res.status(403).send(
+                "Calendar permission was not granted. Return to localhost:3000 and connect again."
+            );
+        }
+
+        req.session.regenerate((error) => {
+            if (error) {
+                return res.status(500).send("Could not create your session.");
+            }
+
+            req.session.googleTokens = tokens;
+
+            req.session.save((error) => {
+                if (error) {
+                    return res.status(500).send("Could not save your connection.");
+                }
+
+                res.redirect("/?calendar=connected");
+            });
+        });
+    } catch (error) {
+        // Avoid printing Google's response, which may contain credentials.
+        console.error("Google OAuth connection failed.");
+        res.redirect("/?calendar=error");
+    }
+});
+
+app.get("/auth/status", (req, res) => {
+    res.set("Cache-Control", "no-store");
+
+    res.json({
+        connected: Boolean(req.session.googleTokens)
+    });
+});
 
 app.post("/extract", async (req, res) => {
     const text = req.body?.text;

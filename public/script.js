@@ -94,3 +94,33 @@ checkButton.addEventListener("click", () => {
 eventDetails.addEventListener("input", () => {
     validationMessage.textContent = "";
 });
+const calendarStatus = document.getElementById("calendar-status");
+
+async function checkCalendarConnection() {
+    try {
+        const response = await fetch("/auth/status");
+
+        if (!response.ok) {
+            throw new Error("Could not check calendar connection.");
+        }
+
+        const data = await response.json();
+        const result = new URLSearchParams(window.location.search)
+            .get("calendar");
+
+        if (data.connected) {
+            calendarStatus.textContent = "Google Calendar connected.";
+        } else if (result === "cancelled") {
+            calendarStatus.textContent = "Google Calendar connection cancelled.";
+        } else if (result === "error") {
+            calendarStatus.textContent =
+                "Could not connect Google Calendar. Please try again.";
+        } else {
+            calendarStatus.textContent = "Google Calendar is not connected.";
+        }
+    } catch (error) {
+        calendarStatus.textContent = error.message;
+    }
+}
+
+checkCalendarConnection();
