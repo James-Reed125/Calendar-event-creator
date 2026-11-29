@@ -7,6 +7,8 @@ extractButton.addEventListener("click", async () => {
     const text = eventText.value.trim();
     eventDetails.hidden = true;
     validationMessage.textContent = "";
+    saveMessage.textContent = "";
+    calendarEventLink.hidden = true;
 
     if (text === "") {
         message.textContent = "Paste an event description first.";
@@ -124,3 +126,80 @@ async function checkCalendarConnection() {
 }
 
 checkCalendarConnection();
+
+const saveButton = document.getElementById("save-button");
+const saveMessage = document.getElementById("save-message");
+const calendarEventLink = document.getElementById("calendar-event-link");
+
+let pendingEventId = "";
+let pendingEventDetails = "";
+let savedEventDetails = "";
+
+saveButton.addEventListener("click", async () => {
+    const validationError = validateEventDetails();
+
+    if (validationError !== "") {
+        validationMessage.textContent = validationError;
+        return;
+    }
+
+    validationMessage.textContent = "";
+
+    const event = {
+        title: titleInput.value.trim(),
+        date: dateInput.value,
+        startTime: startInput.value,
+        endTime: endInput.value,
+        location: document.getElementById("event-location").value.trim()
+    };
+
+    const details = JSON.stringify(event);
+
+    if (details === savedEventDetails) {
+        saveMessage.textContent = "These details have already been saved.";
+        return;
+    }
+
+    if (details !== pendingEventDetails) {
+        pendingEventId = crypto.randomUUID().replaceAll("-", "");
+        pendingEventDetails = details;
+    }
+
+    saveButton.disabled = true;
+    saveMessage.textContent = "Saving...";
+    calendarEventLink.hidden = true;
+
+    try {
+        const response = await fetch("/calendar/events", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                ...event,
+                eventId: pendingEventId
+            })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || "Could not save the event.");
+        }
+
+        savedEventDetails = details;
+        saveMessage.textContent = "Event saved to Google Calendar.";
+
+        calendarEventLink.href = data.url;
+        calendarEventLink.hidden = false;
+    } catch (error) {
+        saveMessage.textContent = error.message;
+    } finally {
+        saveButton.disabled = false;
+    }
+});
+
+eventDetails.addEventListener("input", () => {
+    saveMessage.textContent = "";
+    calendarEventLink.hidden = true;
+});

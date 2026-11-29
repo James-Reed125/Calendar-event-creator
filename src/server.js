@@ -197,6 +197,135 @@ app.post("/extract", async (req, res) => {
     }
 });
 
+app.post("/calendar/events", async (req, res) => {
+    const expectedOrigin = new URL(
+        process.env.GOOGLE_REDIRECT_URI
+    ).origin;
+
+    if (req.get("origin") !== expectedOrigin || !req.is("application/json")) {
+        return res.status(403).json({
+            error: "Please save events from this app's webpage."
+        });
+    }
+
+    if (!req.session.googleTokens) {
+        return res.status(401).json({
+            error: "Connect Google Calendar before saving."
+        });
+    }
+
+    const {
+        title, date, startTime, endTime, location, eventId
+    } = req.body ?? {};
+
+    if (typeof title !== "string" || title.trim() === "") {
+        return res.status(400).json({
+            error: "Please enter an event title."
+        });
+    }
+
+    const parsedDate = typeof date === "string"
+        ? new Date(`${date}T00:00:00Z`)
+        : new Date(NaN);
+
+    if (typeof date !== "string" ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        Number.isNaN(parsedDate.getTime()) ||
+        parsedDate.toISOString().slice(0, 10) !== date) {
+        return res.status(400).json({
+            error: "Please enter a valid event date."
+        });
+    }
+
+    const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+    if (typeof startTime !== "string" ||
+        typeof endTime !== "string" ||
+        !timePattern.test(startTime) ||
+        !timePattern.test(endTime) ||
+        endTime <= startTime) {
+        return res.status(400).json({
+            error: "Enter valid times with the end after the start on the same day."
+        });
+    }
+
+    if (typeof location !== "string" ||
+        typeof eventId !== "string" ||
+        !/^[a-f0-9]{32}$/.test(eventId)) {
+        return res.status(400).json({
+            error: "Invalid event information. Refresh the page and try again."
+        });
+    }
+
+    const client = createGoogleClient();
+    client.setCredentials(req.session.googleTokens);
+
+    client.on("tokens", (tokens) => {
+        req.session.googleTokens = {
+            ...req.session.googleTokens,
+            ...tokens
+        };
+    });
+
+    const calendar = google.calendar({
+        version: "v3",
+        auth: client
+    });
+
+    try {
+        let savedEvent;
+
+        try {
+            savedEvent = await calendar.events.insert({
+                calendarId: "primary",
+                requestBody: {
+                    id: eventId,
+                    summary: title.trim(),
+                    location: location.trim(),
+                    start: {
+                        dateTime: `${date}T${startTime}:00`,
+                        timeZone: "America/New_York"
+                    },
+                    end: {
+                        dateTime: `${date}T${endTime}:00`,
+                        timeZone: "America/New_York"
+                    }
+                }
+            });
+        } catch (error) {
+            // A retry can find the event already saved.
+            if (Number(error.code) !== 409) {
+                throw error;
+            }
+
+            savedEvent = await calendar.events.get({
+                calendarId: "primary",
+                eventId: eventId
+            });
+        }
+
+        res.json({
+            url: savedEvent.data.htmlLink
+        });
+    } catch (error) {
+        const status = Number(error.response?.status || error.code);
+        const needsLogin = status === 401 ||
+            error.response?.data?.error === "invalid_grant";
+
+        console.error("Calendar saving failed. Status:", status || "unknown");
+
+        if (needsLogin) {
+            delete req.session.googleTokens;
+        }
+
+        res.status(needsLogin ? 401 : 502).json({
+            error: needsLogin
+                ? "Your Google connection expired. Connect Google Calendar again."
+                : "Could not confirm the save. Try again without changing the details."
+        });
+    }
+});
+
 app.listen(3000, () => {
     console.log("Open http://localhost:3000 in your browser");
 });
